@@ -1,6 +1,6 @@
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { useState } from 'react'
-import { type JobApplication, STATUSES } from '@/api'
+import { EVENT_KINDS, type JobApplication } from '@/api'
 import { Button } from '@/components/ui/button'
 import { addDays, startOfWeek, toDateInput } from '@/lib/dates'
 import { cn } from '@/lib/utils'
@@ -9,14 +9,14 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 export function ApplicationCalendar(props: {
   applications: JobApplication[]
-  onOpen: (id: string) => void
+  onOpen: (id: number) => void
 }) {
   const today = new Date()
   const [month, setMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
   const shift = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1))
 
   const events = props.applications.flatMap((application) =>
-    application.events.map((event) => ({ ...event, application, day: toDateInput(event.date) })),
+    application.events.map((event) => ({ ...event, application, day: toDateInput(event.happens_at) })),
   )
   const byDay = Object.groupBy(events, (event) => event.day)
 
@@ -74,24 +74,24 @@ export function ApplicationCalendar(props: {
                     {day.getDate()}
                   </time>
                   {byDay[key]?.map((event) => {
-                    const label = event.type === 'note' ? 'Note' : STATUSES[event.type]
+                    const label = EVENT_KINDS[event.kind]
                     return (
                       <button
                         key={event.id}
                         type="button"
-                        title={[`${label}: ${event.application.jobTitle}`, event.application.company, event.text]
+                        title={[`${label}: ${event.application.job_title}`, event.application.company_name, event.note]
                           .filter(Boolean)
                           .join('\n')}
                         onClick={() => props.onOpen(event.application.id)}
                         className={cn(
                           'block w-full rounded-md px-1.5 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
-                          event.type === 'interview'
+                          event.kind === 'interview'
                             ? 'bg-primary text-primary-foreground hover:bg-primary/80'
                             : 'bg-muted hover:bg-foreground/10',
                         )}
                       >
                         <span className="block font-medium">{label}</span>
-                        <span className="block truncate">{event.application.company}</span>
+                        <span className="block truncate">{event.application.company_name ?? event.application.job_title}</span>
                       </button>
                     )
                   })}

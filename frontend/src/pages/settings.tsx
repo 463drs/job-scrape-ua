@@ -34,7 +34,7 @@ export function SettingsPage() {
         <section>
           <h2 className="text-sm font-medium">Tags</h2>
           <p className="mt-1 mb-3 text-sm text-muted-foreground">
-            Assigned to openings automatically from the listing text.
+            Assigned to openings automatically.
           </p>
           <div className="flex flex-wrap gap-1.5">
             {tags.map((tag) => (

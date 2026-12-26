@@ -1,4 +1,41 @@
 services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app # not reachable from outside this compose network
+      POSTGRES_DB: app
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U app -h 127.0.0.1
+      interval: 2s
+      retries: 30
+
+  api:
+    build: ./backend
+    image: job-scrape-ua-backend
+    command: sh -c "alembic upgrade head && exec uvicorn app.api:app --host 0.0.0.0 --reload --reload-dir app"
+    volumes:
+      - ./backend:/app
+      - ./data:/data
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: python -c "import urllib.request as r; r.urlopen('http://localhost:8000/api/tags')"
+      interval: 3s
+      retries: 20
+
+  worker:
+    image: job-scrape-ua-backend
+    command: python -m app.worker
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ./backend:/app
+    depends_on:
+      api: { condition: service_healthy }
+
   frontend:
     image: node:24-alpine
     user: node
@@ -8,3 +45,7 @@ services:
       - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
+    depends_on: [api]
+
+volumes:
+  db:

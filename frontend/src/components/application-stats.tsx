@@ -7,7 +7,7 @@ const WEEKS = 8
 export function ApplicationStats({ applications }: { applications: JobApplication[] }) {
   const total = applications.length
   const reached = (...types: ApplicationStatus[]) =>
-    applications.filter((a) => a.events.some((e) => types.some((type) => type === e.type))).length
+    applications.filter((a) => a.events.some((e) => types.some((type) => type === e.kind))).length
 
   const thisWeek = startOfWeek(new Date())
   const weeks = Array.from({ length: WEEKS }, (_, i) => {
@@ -15,7 +15,7 @@ export function ApplicationStats({ applications }: { applications: JobApplicatio
     const key = toDateInput(start)
     return {
       start,
-      count: applications.filter((a) => toDateInput(startOfWeek(a.events[0].date)) === key).length,
+      count: applications.filter((a) => toDateInput(startOfWeek(a.applied_at)) === key).length,
     }
   })
   const maxWeek = Math.max(1, ...weeks.map((week) => week.count))
@@ -30,7 +30,7 @@ export function ApplicationStats({ applications }: { applications: JobApplicatio
     <div className="max-w-4xl space-y-10 p-6">
       <dl className="grid grid-cols-2 gap-6 sm:grid-cols-4">
         <Stat label="Applications" value={total} />
-        <Stat label="Got any response" value={reached('replied', 'interview', 'offer', 'rejected')} total={total} />
+        <Stat label="Got any response" value={reached('replied', 'test_task', 'interview', 'offer', 'rejected')} total={total} />
         <Stat label="Got an interview" value={reached('interview')} total={total} />
         <Stat label="Got an offer" value={reached('offer')} total={total} />
       </dl>

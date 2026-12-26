@@ -1,0 +1,16 @@
+alembic
+beautifulsoup4
+fastapi
+httpx
+lxml
+markdownify
+psycopg[binary]
+pycountry
+pydantic
+python-multipart
+sqlalchemy[asyncio]
+tzdata
+uvicorn[standard]
+# tests
+pytest
+pytest-asyncio

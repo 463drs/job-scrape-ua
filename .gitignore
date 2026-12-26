@@ -1,0 +1,4 @@
+/data/resumes/*
+!/data/resumes/.gitkeep
+__pycache__/
+.env

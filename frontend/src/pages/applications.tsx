@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { NavLink, Route, Routes, useSearchParams } from 'react-router'
-import { type JobApplication, STATUSES, useApplications } from '@/api'
+import { type JobApplication, STATUSES, useApplications, useResumes } from '@/api'
 import { ApplicationCalendar } from '@/components/application-calendar'
 import { ApplicationPanel } from '@/components/application-panel'
 import { ApplicationStats } from '@/components/application-stats'
+import { ErrorNote } from '@/components/error-note'
 import { PageHeader } from '@/components/page-header'
 import { Badge } from '@/components/ui/badge'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -17,9 +18,9 @@ const TABS = [
 ]
 
 export function ApplicationsPage() {
-  const { data: applications } = useApplications()
+  const { data: applications, error } = useApplications()
   const [params, setParams] = useSearchParams()
-  const open = (id: string) => setParams({ application: id }, { replace: true })
+  const open = (id: number) => setParams({ application: String(id) }, { replace: true })
 
   return (
     <>
@@ -43,6 +44,11 @@ export function ApplicationsPage() {
         </nav>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {error && (
+          <div className="px-6 py-4">
+            <ErrorNote error={error} />
+          </div>
+        )}
         {applications && (
           <Routes>
             <Route index element={<ApplicationList applications={applications} onOpen={open} />} />
@@ -52,18 +58,17 @@ export function ApplicationsPage() {
         )}
       </div>
       <ApplicationPanel
-        application={applications?.find((a) => a.id === params.get('application'))}
+        application={applications?.find((a) => String(a.id) === params.get('application'))}
         onClose={() => setParams({}, { replace: true })}
       />
     </>
   )
 }
 
-function ApplicationList(props: { applications: JobApplication[]; onOpen: (id: string) => void }) {
+function ApplicationList(props: { applications: JobApplication[]; onOpen: (id: number) => void }) {
   const [status, setStatus] = useState('')
-  const visible = props.applications
-    .filter((a) => !status || a.status === status)
-    .sort((a, b) => b.events[0].date.localeCompare(a.events[0].date))
+  const { data: resumes = [] } = useResumes()
+  const visible = props.applications.filter((a) => !status || a.status === status)
 
   return (
     <>
@@ -86,14 +91,16 @@ function ApplicationList(props: { applications: JobApplication[]; onOpen: (id: s
                 onClick={() => props.onOpen(application.id)}
                 className="text-left font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
               >
-                {application.jobTitle}
+                {application.job_title}
               </button>
-              <p className="mt-0.5 text-sm text-muted-foreground">{application.company}</p>
+              <p className="mt-0.5 text-sm text-muted-foreground">{application.company_name}</p>
             </div>
-            <p className="hidden w-40 truncate text-sm text-muted-foreground sm:block">{application.resume}</p>
+            <p className="hidden w-40 truncate text-sm text-muted-foreground sm:block">
+              {resumes.find((r) => r.id === application.resume_id)?.name}
+            </p>
             <div className="flex w-28 shrink-0 flex-col items-end gap-1 text-sm">
               <Badge variant="secondary">{STATUSES[application.status]}</Badge>
-              <span className="text-muted-foreground">{formatDate(application.events[0].date)}</span>
+              <span className="text-muted-foreground">{formatDate(application.applied_at)}</span>
             </div>
           </li>
         ))}

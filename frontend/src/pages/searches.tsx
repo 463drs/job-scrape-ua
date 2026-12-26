@@ -1,142 +1,159 @@
-import { PlayIcon, Trash2Icon } from 'lucide-react'
+import { PauseIcon, PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import {
+  type Query,
   SOURCES,
   type SearchProfile,
+  type SearchRun,
   type Source,
-  useCreateSearch,
   useDeleteSearch,
   useJobs,
   useRunSearch,
   useSearches,
+  useSites,
+  useUpdateSearch,
 } from '@/api'
-import { Field } from '@/components/field'
+import { ConfirmButton } from '@/components/confirm-button'
+import { ErrorNote } from '@/components/error-note'
 import { PageHeader } from '@/components/page-header'
+import { SearchPanel } from '@/components/search-panel'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
 import { formatAge } from '@/lib/dates'
-
-const ALL_SOURCES = Object.keys(SOURCES) as Source[]
+import { cn } from '@/lib/utils'
 
 export function SearchesPage() {
   const searches = useSearches()
+  const [panel, setPanel] = useState<{ open: boolean; search?: SearchProfile }>({ open: false })
+
   return (
     <>
-      <PageHeader title="Searches" />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <NewSearchForm />
-        <ul className="divide-y border-t">
-          {searches.data?.map((search) => (
-            <SearchRow key={search.id} search={search} />
-          ))}
-          {searches.data?.length === 0 && (
-            <li className="px-6 py-16 text-center text-sm text-muted-foreground">
-              No searches yet. Add one above to start collecting openings.
-            </li>
-          )}
-        </ul>
-      </div>
+      <PageHeader title="Searches">
+        <Button className="ml-auto" onClick={() => setPanel({ open: true })}>
+          <PlusIcon />
+          New search
+        </Button>
+      </PageHeader>
+      <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
+        {searches.error && (
+          <li className="px-6 py-4">
+            <ErrorNote error={searches.error} />
+          </li>
+        )}
+        {searches.data?.map((search) => (
+          <SearchRow
+            key={search.id}
+            search={search}
+            onEdit={() => setPanel({ open: true, search })}
+          />
+        ))}
+        {searches.data?.length === 0 && (
+          <li className="px-6 py-16 text-center text-sm text-muted-foreground">
+            No searches yet. Add one to start collecting openings.
+          </li>
+        )}
+      </ul>
+      <SearchPanel
+        open={panel.open}
+        search={panel.search}
+        // Keep the search while the panel slides out.
+        onClose={() => setPanel({ ...panel, open: false })}
+      />
     </>
   )
 }
 
-function NewSearchForm() {
-  const createSearch = useCreateSearch()
-  const [title, setTitle] = useState('')
-  const [sources, setSources] = useState(ALL_SOURCES)
+const isSame = (a: Query, b: Query) =>
+  (a.category ?? '') === (b.category ?? '') && (a.keywords ?? '') === (b.keywords ?? '')
 
-  return (
-    <form
-      className="flex flex-wrap items-end gap-x-6 gap-y-4 px-6 py-5"
-      onSubmit={(e) => {
-        e.preventDefault()
-        createSearch.mutate({ title: title.trim(), sources })
-        setTitle('')
-      }}
-    >
-      <div className="w-full sm:w-72">
-        <Field label="Job title to search for">
-          {(id) => (
-            <Input
-              id={id}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Python backend junior"
-            />
-          )}
-        </Field>
-      </div>
-      <div role="group" aria-label="Sites" className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        {ALL_SOURCES.map((source) => (
-          <label key={source} className="flex cursor-pointer items-center gap-2">
-            <Checkbox
-              checked={sources.includes(source)}
-              onCheckedChange={(checked) =>
-                setSources(ALL_SOURCES.filter((s) => (s === source ? checked : sources.includes(s))))
-              }
-            />
-            {SOURCES[source]}
-          </label>
-        ))}
-      </div>
-      <Button type="submit" disabled={!title.trim() || sources.length === 0}>
-        Add search
-      </Button>
-    </form>
-  )
+function runResult({ status, found, added, created_at }: SearchRun) {
+  if (status === 'queued') return 'waiting'
+  if (status === 'running') return `collecting, ${found} so far`
+  if (status === 'failed') return `failed ${formatAge(created_at).toLowerCase()}`
+  return `${found} found, ${added} new, ${formatAge(created_at).toLowerCase()}`
 }
 
-function runSummary({ lastRun }: SearchProfile) {
-  if (!lastRun) return 'Never run'
-  if (lastRun.status === 'running') return 'Collecting…'
-  const when = formatAge(lastRun.startedAt)
-  if (lastRun.status === 'failed') return `${when}: failed`
-  return `${when}: ${lastRun.found} found, ${lastRun.added} new`
-}
-
-function SearchRow({ search }: { search: SearchProfile }) {
+function SearchRow({ search, onEdit }: { search: SearchProfile; onEdit: () => void }) {
   const { data: jobs = [] } = useJobs()
+  const { data: sites = [] } = useSites()
   const runSearch = useRunSearch()
+  const updateSearch = useUpdateSearch()
   const deleteSearch = useDeleteSearch()
+  const isBusy = search.runs.some((r) => r.status === 'queued' || r.status === 'running')
   const count = jobs.filter(
-    (job) => !job.hidden && job.postings.some((p) => p.searchIds.includes(search.id)),
+    (job) => job.state !== 'hidden' && !job.is_closed && job.search_ids.includes(search.id),
   ).length
 
+  const describe = (source: Source, { category, keywords }: Query) => {
+    const categories = sites.find((site) => site.source === source)?.categories
+    return [category && (categories?.[category] ?? category), keywords].filter(Boolean).join(' + ')
+  }
+
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4 text-sm">
-      <div className="min-w-0 flex-1 basis-56">
-        <p className="text-base font-medium">{search.title}</p>
-        <p className="mt-0.5 text-muted-foreground">
-          {search.sources.map((source) => SOURCES[source]).join(', ')}
+    <li className="flex flex-wrap items-start gap-x-4 gap-y-3 px-6 py-4 text-sm">
+      <div className="min-w-0 flex-1 basis-80">
+        <h2 className="text-base font-medium">{search.name}</h2>
+        <p className="text-muted-foreground">
+          {search.is_active ? `Runs every ${search.interval_hours} hours` : 'Paused'}
         </p>
+        <dl className="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-[4rem_1fr]">
+          {(Object.entries(search.queries) as [Source, Query[]][]).map(([source, queries]) => (
+            <div key={source} className="contents">
+              <dt className="text-muted-foreground">{SOURCES[source]}</dt>
+              <dd className="space-y-1">
+                {queries.map((query) => {
+                  const run = search.runs.find((r) => r.source === source && isSame(r.query, query))
+                  const label = describe(source, query)
+                  return (
+                    <div key={label}>
+                      <p className="break-words">
+                        {label}
+                        <span
+                          className={cn(
+                            'ml-3 text-muted-foreground',
+                            run?.status === 'failed' && 'text-destructive',
+                          )}
+                        >
+                          {run ? runResult(run) : 'not run yet'}
+                        </span>
+                      </p>
+                      {run?.error && (
+                        <p className="text-xs break-words text-muted-foreground">{run.error}</p>
+                      )}
+                    </div>
+                  )
+                })}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
-      <p className={search.lastRun?.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>
-        {runSummary(search)}
-      </p>
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <Button variant="ghost" asChild>
           <Link to={`/openings?search=${search.id}`}>View openings ({count})</Link>
         </Button>
-        <Button
-          variant="outline"
-          disabled={search.lastRun?.status === 'running'}
-          onClick={() => runSearch.mutate(search.id)}
-        >
+        <Button variant="outline" disabled={isBusy} onClick={() => runSearch.mutate(search.id)}>
           <PlayIcon />
           Run now
         </Button>
+        <Button variant="ghost" onClick={onEdit}>
+          <PencilIcon />
+          Edit
+        </Button>
         <Button
           variant="ghost"
-          size="icon"
-          className="text-muted-foreground"
-          title="Delete"
-          aria-label={`Delete search ${search.title}`}
-          onClick={() => deleteSearch.mutate(search.id)}
+          onClick={() => updateSearch.mutate({ id: search.id, is_active: !search.is_active })}
+        >
+          <PauseIcon />
+          {search.is_active ? 'Pause' : 'Resume'}
+        </Button>
+        <ConfirmButton
+          label={`Delete search ${search.name}`}
+          confirmLabel="Delete search?"
+          onConfirm={() => deleteSearch.mutate(search.id)}
         >
           <Trash2Icon />
-        </Button>
+        </ConfirmButton>
       </div>
     </li>
   )

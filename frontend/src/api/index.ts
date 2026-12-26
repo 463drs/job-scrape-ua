@@ -1,105 +1,145 @@
-// The only module the UI talks to for data. To connect the real backend,
-// replace the bodies of the query and mutation functions with fetch calls.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toDateInput } from '@/lib/dates'
-import * as db from './mock'
-import type { ApplicationEvent, JobApplication, SearchProfile } from './types'
+import type {
+  ApplicationEvent,
+  Job,
+  JobApplication,
+  JobDetails,
+  JobState,
+  Resume,
+  SearchProfile,
+  Site,
+  Tag,
+} from './types'
 
 export * from './types'
 
-const copy = <T>(value: T) => Promise.resolve(structuredClone(value))
-
-const find = <T extends { id: string }>(items: T[], id: string) => {
-  const item = items.find((x) => x.id === id)
-  if (!item) throw new Error(`Not found: ${id}`)
-  return item
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const isForm = body instanceof FormData
+  const response = await fetch(`/api${path}`, {
+    method,
+    body: isForm ? body : body === undefined ? undefined : JSON.stringify(body),
+    headers: isForm || body === undefined ? undefined : { 'Content-Type': 'application/json' },
+  })
+  const text = await response.text()
+  if (!response.ok) {
+    let detail: unknown
+    try {
+      detail = JSON.parse(text).detail
+    } catch {
+      // not JSON, e.g. the proxy cannot reach the backend
+    }
+    // Validation errors come as a list.
+    if (Array.isArray(detail)) detail = detail.map((e) => e.msg).join('; ')
+    throw new Error(typeof detail === 'string' ? detail : `The backend answered ${response.status}`)
+  }
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
-export const useTags = () =>
-  useQuery({ queryKey: ['tags'], queryFn: () => copy(db.tags) })
+const get = <T>(path: string) => () => request<T>('GET', path)
 
-export const useJobs = () =>
-  useQuery({ queryKey: ['jobs'], queryFn: () => copy(db.jobs) })
+const isBusy = (searches: SearchProfile[] | undefined) =>
+  !!searches?.some((s) => s.runs.some((r) => r.status === 'queued' || r.status === 'running'))
+
+export const useTags = () =>
+  useQuery({ queryKey: ['tags'], queryFn: get<Tag[]>('/tags'), staleTime: Infinity })
+
+export const useSites = () =>
+  useQuery({ queryKey: ['sites'], queryFn: get<Site[]>('/sites'), staleTime: Infinity })
 
 export const useSearches = () =>
   useQuery({
     queryKey: ['searches'],
-    queryFn: () => copy(db.searches),
-    refetchInterval: (query) =>
-      query.state.data?.some((s) => s.lastRun?.status === 'running') ? 1000 : false,
+    queryFn: get<SearchProfile[]>('/searches'),
+    refetchInterval: (query) => (isBusy(query.state.data) ? 2000 : 30_000),
   })
 
-export const useApplications = () =>
-  useQuery({ queryKey: ['applications'], queryFn: () => copy(db.applications) })
+export const useJobs = () => {
+  const { data: searches } = useSearches()
+  return useQuery({
+    queryKey: ['jobs'],
+    queryFn: get<Job[]>('/jobs'),
+    // New openings appear while a search is running.
+    refetchInterval: isBusy(searches) ? 5000 : 30_000,
+  })
+}
 
-function useMockMutation<Input, Output>(key: string, run: (input: Input) => Output) {
+export const useJob = (id: number) =>
+  useQuery({ queryKey: ['jobs', id], queryFn: get<JobDetails>(`/jobs/${id}`) })
+
+export const useApplications = () =>
+  useQuery({ queryKey: ['applications'], queryFn: get<JobApplication[]>('/applications') })
+
+export const useResumes = () =>
+  useQuery({ queryKey: ['resumes'], queryFn: get<Resume[]>('/resumes') })
+
+/** A mutation that reloads the queries under `key` when it succeeds. */
+function useChange<Input, Output = void>(key: string, run: (input: Input) => Promise<Output>) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (input: Input) => run(input),
+    mutationFn: run,
     onSuccess: () => client.invalidateQueries({ queryKey: [key] }),
   })
 }
 
-export const useSetJobHidden = () =>
-  useMockMutation('jobs', ({ id, hidden }: { id: string; hidden: boolean }) => {
-    find(db.jobs, id).hidden = hidden
-  })
+export const useUpdateJob = () =>
+  useChange('jobs', ({ id, ...patch }: { id: number; state?: JobState; is_seen?: true }) =>
+    request('PATCH', `/jobs/${id}`, patch),
+  )
 
-export const useCreateSearch = () =>
-  useMockMutation('searches', (input: Pick<SearchProfile, 'title' | 'sources'>) => {
-    db.searches.push({ id: crypto.randomUUID(), lastRun: null, ...input })
-  })
+type SearchInput = Pick<SearchProfile, 'name' | 'queries'>
 
-export const useDeleteSearch = () =>
-  useMockMutation('searches', (id: string) => {
-    db.searches.splice(db.searches.indexOf(find(db.searches, id)), 1)
+/** Creates a search, or replaces an existing one if `id` is given. */
+export const useSaveSearch = () => {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, ...input }: SearchInput & { id?: number }) =>
+      id === undefined
+        ? request<void>('POST', '/searches', input)
+        : request<void>('PUT', `/searches/${id}`, input),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ['searches'] })
+      client.invalidateQueries({ queryKey: ['jobs'] })
+    },
   })
+}
+
+export const useUpdateSearch = () =>
+  useChange('searches', ({ id, ...patch }: Pick<SearchProfile, 'id' | 'is_active'>) =>
+    request('PATCH', `/searches/${id}`, patch),
+  )
 
 export const useRunSearch = () =>
-  useMockMutation('searches', (id: string) => {
-    const search = find(db.searches, id)
-    const run = { startedAt: new Date().toISOString(), found: 0, added: 0 }
-    search.lastRun = { ...run, status: 'running' }
-    setTimeout(() => {
-      search.lastRun = { ...run, status: 'done', found: 12 }
-    }, 2500)
+  useChange('searches', (id: number) => request('POST', `/searches/${id}/run`))
+
+export const useDeleteSearch = () =>
+  useChange('searches', (id: number) => request('DELETE', `/searches/${id}`))
+
+export const useUploadResume = () =>
+  useChange('resumes', (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<Resume>('POST', '/resumes', form)
   })
 
+type ApplicationInput = Pick<JobApplication, 'resume_id' | 'message'>
+
 export const useCreateApplication = () =>
-  useMockMutation(
-    'applications',
-    (input: { jobId: string; resume: string; message: string; notes: string }) => {
-      const job = find(db.jobs, input.jobId)
-      db.applications.unshift({
-        ...input,
-        id: crypto.randomUUID(),
-        jobTitle: job.title,
-        company: job.company,
-        status: 'applied',
-        events: [
-          { id: crypto.randomUUID(), type: 'applied', date: new Date().toISOString(), text: '' },
-        ],
-      })
-    },
+  useChange('applications', (input: ApplicationInput & { posting_id: number }) =>
+    request('POST', '/applications', input),
   )
 
 export const useUpdateApplication = () =>
-  useMockMutation(
-    'applications',
-    ({ id, ...changes }: Pick<JobApplication, 'id' | 'resume' | 'message' | 'notes'>) => {
-      Object.assign(find(db.applications, id), changes)
-    },
+  useChange('applications', ({ id, ...input }: ApplicationInput & { id: number }) =>
+    request('PATCH', `/applications/${id}`, input),
   )
 
-/** Adds an event; the application status follows the latest non-note event. */
+export const useDeleteApplication = () =>
+  useChange('applications', (id: number) => request('DELETE', `/applications/${id}`))
+
 export const useAddEvent = () =>
-  useMockMutation(
-    'applications',
-    ({ id, ...event }: { id: string } & Omit<ApplicationEvent, 'id'>) => {
-      const application = find(db.applications, id)
-      application.events.push({ id: crypto.randomUUID(), ...event })
-      // By calendar day only: same-day events keep the order they were added in.
-      application.events.sort((a, b) => toDateInput(a.date).localeCompare(toDateInput(b.date)))
-      application.status = db.statusOf(application.events)
-    },
+  useChange('applications', ({ id, ...event }: { id: number } & Omit<ApplicationEvent, 'id'>) =>
+    request('POST', `/applications/${id}/events`, event),
   )
+
+export const useDeleteEvent = () =>
+  useChange('applications', (id: number) => request('DELETE', `/events/${id}`))
